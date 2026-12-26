@@ -468,6 +468,33 @@ async fn run_steering_refs_returns_all_external_steering_batches_in_fact_order()
     let refs = fx.store.run_steering_refs(run).await.unwrap();
     assert!(refs.steps.is_empty());
     assert_eq!(refs.external_steering, expected);
+
+    // Verify ExternalSteeringEvent::Admitted sources (worker + human user) are indexed
+    // into agent_recall_messages so session history displays mid-turn steered messages.
+    let recall = maka_agent_state::recall::RecallStore::new(
+        fx._root.data_writer().unwrap(),
+        spec.owner.clone(),
+        "sess-".into(),
+    )
+    .unwrap();
+    let cut = recall.capture(session.into(), None).await.unwrap();
+    let positions = recall
+        .positions(
+            cut,
+            None,
+            false,
+            false,
+            32,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    // 1 opening RunAdmitted message + 2 ExternalSteeringEvent::Admitted steered messages.
+    assert_eq!(
+        positions.len(),
+        3,
+        "expected opening message plus both ExternalSteeringEvent::Admitted messages in recall positions, got {positions:?}"
+    );
 }
 
 #[tokio::test]
