@@ -5150,5 +5150,6 @@
   "{count} tools": "{count} 个工具",
   "{count} tools · {called} used": "{count} 个工具 · 本次调用 {called}",
   "{tokens} tok": "{tokens} tok",
-  "{tokens} tok · {count} blocks": "{tokens} tok · {count} 个分块"
+  "{tokens} tok · {count} blocks": "{tokens} tok · {count} 个分块",
+  "Baka appearance & motion": "Baka · 形象与动作"
 }

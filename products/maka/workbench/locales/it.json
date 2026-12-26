@@ -5150,5 +5150,6 @@
   "{count} tools": "{count} strumenti",
   "{count} tools · {called} used": "{count} strumenti · {called} usati",
   "{tokens} tok": "{tokens} tok",
-  "{tokens} tok · {count} blocks": "{tokens} tok · {count} blocchi"
+  "{tokens} tok · {count} blocks": "{tokens} tok · {count} blocchi",
+  "Baka appearance & motion": "Baka · Appearance & Motion"
 }
