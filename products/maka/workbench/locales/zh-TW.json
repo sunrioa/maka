@@ -5150,5 +5150,8 @@
   "{count} tools": "{count} 個工具",
   "{count} tools · {called} used": "{count} 個工具 · 本次呼叫 {called}",
   "{tokens} tok": "{tokens} tok",
-  "{tokens} tok · {count} blocks": "{tokens} tok · {count} 個區塊"
+  "{tokens} tok · {count} blocks": "{tokens} tok · {count} 個區塊",
+  "Original message": "原訊息",
+  "Original message is unavailable": "原訊息無法使用",
+  "Return to previous position": "返回剛才位置"
 }

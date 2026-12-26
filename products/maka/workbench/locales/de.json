@@ -5150,5 +5150,8 @@
   "{count} tools": "{count} Tools",
   "{count} tools · {called} used": "{count} Tools · {called} genutzt",
   "{tokens} tok": "{tokens} tok",
-  "{tokens} tok · {count} blocks": "{tokens} tok · {count} Blöcke"
+  "{tokens} tok · {count} blocks": "{tokens} tok · {count} Blöcke",
+  "Original message": "Original message",
+  "Original message is unavailable": "Original message is unavailable",
+  "Return to previous position": "Return to previous position"
 }

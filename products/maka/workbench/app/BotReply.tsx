@@ -88,6 +88,7 @@ import {
   controlStyle,
   disclosureInset,
   dropdownMotionProps,
+  fontSizes,
   motion,
   floatingStyle,
   isTouchIdiom,
@@ -119,7 +120,15 @@ export function BotReply(props: {
   openLink(target: string, restoreFocus: () => boolean): Promise<void>;
   userScroll(): void;
   quote?(message: BotTranscriptMessage, text: string): boolean | void;
+  /** Reply to this specific Bot message (sets single-target reply bar in Composer). */
+  reply?(message: BotTranscriptMessage, workerTitle?: string): boolean | void;
   comment?(message: BotTranscriptMessage, text: string): boolean | void;
+  /** Sequence of a specific Bot message currently highlighted via jump-to-reply. */
+  highlightedSequence?: () => number | null;
+  /** Resolves a user messageId referenced by `message.replyToMessageId` into a display excerpt. */
+  resolveReplyTarget?(messageId: string): { label: string; excerpt: string; available: boolean };
+  /** Jumps the transcript to the user message referenced by `message.replyToMessageId`. */
+  onJumpToUserMessage?(messageId: string): void;
   askBeside?(
     message: BotTranscriptMessage,
     text: string | null,
@@ -193,7 +202,31 @@ export function BotReply(props: {
             return isValidMessageTimestamp(value) ? messageDateTime(value) : undefined;
           };
           const showTimestamp = () => hasContent() && isValidMessageTimestamp(message().at);
-          const showFooter = () => hasText() || showTimestamp();
+          const canReply = () =>
+            Boolean(
+              props.reply &&
+                (hasText() ||
+                  hasAttachments() ||
+                  Boolean(message().discovery) ||
+                  Boolean(message().choices)),
+            );
+          const showFooter = () => hasText() || showTimestamp() || canReply();
+          const isSequenceHighlighted = () => props.highlightedSequence?.() === message().sequence;
+          const replyTarget = () => {
+            const targetId = message().replyToMessageId;
+            if (!targetId) return null;
+            return (
+              props.resolveReplyTarget?.(targetId) ?? {
+                label: tr('You'),
+                excerpt: tr('Original message'),
+                available: false,
+              }
+            );
+          };
+          const runReply = () => {
+            if (!props.reply) return;
+            props.reply(message(), props.worker?.title().trim() || undefined);
+          };
           const canExport = () => isMessageExportSupported() && hasText();
           const showExportButton = () => canExport() && !props.multiSelect?.active();
           const selectionId = () => botSelectionId(message().sequence);
@@ -274,8 +307,78 @@ export function BotReply(props: {
               }
             : undefined;
           const itemBody = (
-            <View class="group" style={{ width: '100%', gap: props.metrics ? 0 : 8 }}>
+            <View
+              class={
+                !reduceMotion()
+                  ? `group transition-colors duration-${motion.release} ease-[cubic-bezier(${motion.easeCurve.join(',')})]`
+                  : 'group'
+              }
+              style={{
+                width: '100%',
+                gap: props.metrics ? 0 : 8,
+                borderRadius: radius(8),
+                paddingHorizontal: isSequenceHighlighted() ? 6 : 0,
+                marginHorizontal: isSequenceHighlighted() ? -6 : 0,
+                backgroundColor: isSequenceHighlighted() ? layered(C.sheet, 'selected') : undefined,
+              }}
+            >
               <View style={{ gap: 16 }}>
+                <If when={Boolean(message().replyToMessageId && replyTarget())}>
+                  {() => {
+                    const targetId = () => message().replyToMessageId!;
+                    const info = () => replyTarget()!;
+                    const summary = () =>
+                      info().excerpt ? `${info().label} · ${info().excerpt}` : info().label;
+                    return (
+                      <View
+                        style={{
+                          borderLeftWidth: 2,
+                          borderLeftColor: C.line,
+                          paddingLeft: 8,
+                          minWidth: 0,
+                          maxWidth: '100%',
+                        }}
+                      >
+                        <Button
+                          accessibilityLabel={summary()}
+                          tooltip={textTooltip(summary)}
+                          onPress={() => props.onJumpToUserMessage?.(targetId())}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            alignSelf: 'flex-start',
+                            minWidth: 0,
+                            maxWidth: '100%',
+                            paddingHorizontal: 3,
+                            marginHorizontal: -3,
+                            paddingVertical: 1,
+                            borderRadius: radius(4),
+                          }}
+                          hoverStyle={quietHoverStyle()}
+                          activeStyle={quietActiveStyle()}
+                          focusStyle={quietFocusStyle()}
+                        >
+                          <Icon name="reply" size={12} color={C.muted} />
+                          <Text
+                            style={[
+                              {
+                                fontSize: fontSizes.small,
+                                lineHeight: 16,
+                                color: C.secondary,
+                                flexShrink: 1,
+                                minWidth: 0,
+                              },
+                              singleLineText,
+                            ]}
+                          >
+                            {summary()}
+                          </Text>
+                        </Button>
+                      </View>
+                    );
+                  }}
+                </If>
                 <If when={!!message().discovery}>
                   <Text style={{ ...captionTextStyle, color: C.muted }}>
                     {tr('Proactive discovery')}
@@ -460,6 +563,19 @@ export function BotReply(props: {
                                   {tr('Copy message')}
                                 </Text>
                               </MenuItem>
+                              <If when={canReply()}>
+                                <MenuItem
+                                  accessibilityLabel={tr('Reply')}
+                                  onSelect={runReply}
+                                  style={{ ...menuRowStyle(), minWidth: 160 }}
+                                  hoverStyle={menuRowHoverStyle()}
+                                  focusStyle={menuRowHoverStyle()}
+                                >
+                                  <Text style={{ ...captionTextStyle, color: C.text }}>
+                                    {tr('Reply')}
+                                  </Text>
+                                </MenuItem>
+                              </If>
                               <If when={canExport()}>
                                 <MessageExportSubmenu exporter={exporter} />
                               </If>
@@ -545,6 +661,19 @@ export function BotReply(props: {
                                 {tr('Copy message')}
                               </Text>
                             </MenuItem>
+                            <If when={canReply()}>
+                              <MenuItem
+                                accessibilityLabel={tr('Reply')}
+                                onSelect={runReply}
+                                style={{ ...menuRowStyle(), minWidth: 160 }}
+                                hoverStyle={menuRowHoverStyle()}
+                                focusStyle={menuRowHoverStyle()}
+                              >
+                                <Text style={{ ...captionTextStyle, color: C.text }}>
+                                  {tr('Reply')}
+                                </Text>
+                              </MenuItem>
+                            </If>
                             <If when={canExport()}>
                               <MessageExportSubmenu exporter={exporter} />
                             </If>
@@ -662,9 +791,14 @@ export function BotReply(props: {
                         gap: 4,
                         minWidth: 0,
                         marginLeft:
-                          platform.idiom === 'terminal' || !hasText() ? 0 : compactCopyInset,
+                          platform.idiom === 'terminal' || (!hasText() && !canReply())
+                            ? 0
+                            : compactCopyInset,
                       }}
                     >
+                      <If when={canReply()}>
+                        <IconButton compact label={tr('Reply')} icon="reply" onPress={runReply} />
+                      </If>
                       <If when={hasText()}>
                         <LocalMessageCopy text={plainText} />
                       </If>

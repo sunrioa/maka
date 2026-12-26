@@ -387,6 +387,7 @@ impl maka_event_log::writeback::Statement for AppendBotOutbox {
                     choices: prompt,
                     at: self.at,
                     turn_id: Some(self.turn.clone()),
+                    reply_to_message_id: item.reply_to_message_id.clone(),
                 })?),
             });
         }
@@ -684,7 +685,7 @@ impl Bot {
                 definition: ToolDefinition {
                     provider: None,
                     name: SEND_USER.into(),
-                    description: "Send messages to your user at any point in a Turn (to reply right away, share progress, or deliver results). The user sees only messages you send with SendUser or the final reply passed to sleep; ordinary replies stay internal. Each message may include markdown text, optional attachments (attachment:<id> or maka://session/<worker>/attachments/<id> for images, audio, video, or files), an optional non-blocking inline choice card (choices: 1..8 single/multi options; multiple cards may coexist across messages with unique open ids), or any combination. Surface genuine user decisions or manual actions as choices (use a 1-option card for manual confirmations), never pure FYI updates or completed work; cards are immutable and stay pinned, so do not nag in chat unless urgency or facts materially change. Send only when something is worth the user's attention, and send nothing otherwise. Reuse the same messageId when retrying the same content.".into(),
+                    description: "Send messages to your user at any point in a Turn (to reply right away, share progress, or deliver results). The user sees only messages you send with SendUser or the final reply passed to sleep; ordinary replies stay internal. Each message may include markdown text, optional attachments (attachment:<id> or maka://session/<worker>/attachments/<id> for images, audio, video, or files), an optional non-blocking inline choice card (choices: 1..8 single/multi options; multiple cards may coexist across messages with unique open ids), optional replyToMessageId (set to the exact `[userMessageId: <id>]` from the user message when explicitly replying to an earlier, delayed, or non-adjacent user question; omit for ordinary adjacent 1-to-1 Q&A), or any combination. Surface genuine user decisions or manual actions as choices (use a 1-option card for manual confirmations), never pure FYI updates or completed work; cards are immutable and stay pinned, so do not nag in chat unless urgency or facts materially change. Send only when something is worth the user's attention, and send nothing otherwise. Reuse the same messageId when retrying the same content.".into(),
                     input_schema: serde_json::to_value(schemars::schema_for!(SendUserInput))
                         .expect("SendUser schema"),
                     output_schema: None,
@@ -1224,10 +1225,11 @@ pub(super) struct RecordedBotMessage {
     pub text: String,
     pub attachments: Vec<crate::contract::BotAttachment>,
     pub choices: Option<choices::NormalizedChoiceInput>,
+    pub reply_to_message_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SendUserMessage {
     /// Markdown text shown to the user. May be omitted when `attachments` or `choices` is set.
     #[serde(default)]
@@ -1240,6 +1242,11 @@ struct SendUserMessage {
     /// may coexist across messages; user replies arrive asynchronously as ordinary messages).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     choices: Option<choices::SendUserChoiceInput>,
+    /// Optional user message ID (from the `[userMessageId: <id>]` tag on user messages)
+    /// when explicitly replying to an earlier, delayed, or non-adjacent user message.
+    /// Omit for ordinary adjacent Q&A.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reply_to_message_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
@@ -1288,7 +1295,7 @@ struct PublishedBotReply {
 
 fn prepare_bot_reply(
     message_id: String,
-    messages: Vec<SendUserMessage>,
+    mut messages: Vec<SendUserMessage>,
     discovery: Option<DiscoveryDecision>,
     automation: bool,
 ) -> Result<PreparedBotReply, ToolRejection> {
@@ -1298,6 +1305,17 @@ fn prepare_bot_reply(
     }
     if messages.is_empty() {
         return Err(invalid("messages must not be empty"));
+    }
+    for message in &mut messages {
+        if let Some(reply_id) = &mut message.reply_to_message_id {
+            let trimmed = reply_id.trim();
+            if trimmed.is_empty() {
+                return Err(invalid("replyToMessageId must not be empty"));
+            }
+            if trimmed.len() != reply_id.len() {
+                *reply_id = trimmed.to_owned();
+            }
+        }
     }
     if messages.iter().any(|message| {
         message.text.trim().is_empty()
@@ -1636,6 +1654,43 @@ impl Owner {
                     .zip(normalized_choices.iter())
                     .enumerate()
                 {
+                    let reply_to_message_id = match msg.reply_to_message_id.as_deref() {
+                        Some(raw) => {
+                            let queue = captured.durable.queue();
+                            let entry = queue
+                                .message_entry(
+                                    context.execution.session_id.clone(),
+                                    raw.to_owned(),
+                                )
+                                .await
+                                .map_err(|error| ToolError::Failed(error.to_string()))?
+                                .ok_or_else(|| {
+                                    ToolError::Failed(format!(
+                                        "replyToMessageId '{raw}' does not refer to a message in this session"
+                                    ))
+                                })?;
+                            let bytes = queue
+                                .content(
+                                    context.execution.session_id.clone(),
+                                    entry.request.id,
+                                    entry.request.source,
+                                )
+                                .await
+                                .map_err(|error| ToolError::Failed(error.to_string()))?;
+                            let source: maka_agent_facts::message::RootSourceMessage =
+                                serde_json::from_slice(&bytes)
+                                    .map_err(|error| ToolError::Failed(error.to_string()))?;
+                            if source.message.origin.is_some()
+                                || source.message.message_id != raw
+                            {
+                                return Err(ToolError::Failed(format!(
+                                    "replyToMessageId '{raw}' must refer to a user message in this session"
+                                )));
+                            }
+                            Some(raw.to_owned())
+                        }
+                        None => None,
+                    };
                     let (attachments, copies) = captured
                         .prepare_bot_outbox_attachments(
                             &context.execution.session_id,
@@ -1651,6 +1706,7 @@ impl Owner {
                         text: msg.text.clone(),
                         attachments,
                         choices: choice.clone(),
+                        reply_to_message_id,
                     });
                 }
                 let writer = captured
@@ -3055,9 +3111,29 @@ fn send_user_fingerprint(
     normalized_choices: &[Option<choices::NormalizedChoiceInput>],
     discovery: &Option<DiscoveryDecision>,
 ) -> Result<String, serde_json::Error> {
+    let has_reply_targets = messages.iter().any(|m| m.reply_to_message_id.is_some());
     let has_choices = normalized_choices.iter().any(Option::is_some);
     let has_attachments = messages.iter().any(|m| !m.attachments.is_empty());
-    let bytes = if has_choices {
+    let bytes = if has_reply_targets {
+        let canonical: Vec<(
+            &str,
+            &[String],
+            Option<&choices::NormalizedChoiceInput>,
+            Option<&str>,
+        )> = messages
+            .iter()
+            .zip(normalized_choices.iter())
+            .map(|(m, c)| {
+                (
+                    m.text.as_str(),
+                    m.attachments.as_slice(),
+                    c.as_ref(),
+                    m.reply_to_message_id.as_deref(),
+                )
+            })
+            .collect();
+        serde_json::to_vec(&(&canonical, discovery))?
+    } else if has_choices {
         let canonical: Vec<(&str, &[String], Option<&choices::NormalizedChoiceInput>)> = messages
             .iter()
             .zip(normalized_choices.iter())
@@ -3313,6 +3389,7 @@ mod prompt_tests {
             text: "Hello".into(),
             attachments: Vec::new(),
             choices: None,
+            reply_to_message_id: None,
         }];
         let legacy_text = hex::encode(Sha256::digest(
             serde_json::to_vec(&vec!["Hello"]).expect("legacy text"),
@@ -3339,6 +3416,7 @@ mod prompt_tests {
             text: "See chart".into(),
             attachments: vec!["attachment:att-1".into()],
             choices: None,
+            reply_to_message_id: None,
         }];
         let legacy_att_msgs = vec![LegacyMessage {
             text: "See chart".into(),
@@ -3395,6 +3473,7 @@ mod prompt_tests {
             text: String::new(),
             attachments: Vec::new(),
             choices: None,
+            reply_to_message_id: None,
         }];
         assert_eq!(
             send_user_fingerprint(&choice_msg, &[Some(c1)], &None).expect("fp1"),
@@ -3903,6 +3982,7 @@ mod prompt_tests {
                             choices: None,
                             at: 3_010,
                             turn_id: Some("t-async".into()),
+                            reply_to_message_id: None,
                         })
                         .unwrap(),
                     ),
@@ -4121,6 +4201,7 @@ mod prompt_tests {
                             choices: None,
                             at: 1_000,
                             turn_id: Some("t-1".into()),
+                            reply_to_message_id: None,
                         })
                         .unwrap(),
                     ),
@@ -4170,6 +4251,7 @@ mod prompt_tests {
                             choices: None,
                             at: 2_000,
                             turn_id: Some("t-2".into()),
+                            reply_to_message_id: None,
                         })
                         .unwrap(),
                     ),
@@ -4230,6 +4312,7 @@ mod prompt_tests {
                             choices: None,
                             at: 3_000,
                             turn_id: Some("tb-1".into()),
+                            reply_to_message_id: None,
                         })
                         .unwrap(),
                     ),
@@ -4682,6 +4765,7 @@ mod prompt_tests {
             text: value.into(),
             attachments: Vec::new(),
             choices: None,
+            reply_to_message_id: None,
         };
         let prepared = prepare_bot_reply(" result-1 ".into(), vec![text("Hello")], None, false)
             .expect("valid sleep reply");
@@ -4777,6 +4861,7 @@ mod prompt_tests {
                             choices: Some(mk_prompt("closed_old", true)),
                             at: 100,
                             turn_id: Some("t1".into()),
+                            reply_to_message_id: None,
                         })
                         .unwrap(),
                     ),
@@ -4795,6 +4880,7 @@ mod prompt_tests {
                             choices: Some(mk_prompt("open_old", false)),
                             at: 101,
                             turn_id: Some("t2".into()),
+                            reply_to_message_id: None,
                         })
                         .unwrap(),
                     ),
@@ -4847,6 +4933,7 @@ mod prompt_tests {
                 }],
                 allow_other: false,
             }),
+            reply_to_message_id: None,
         };
 
         // Same-batch duplicate (auto-derived D1 colliding with explicit D1) is rejected.
@@ -4962,6 +5049,7 @@ mod prompt_tests {
                 at: 10_000 + seq as i64,
                 turn_id: Some(format!("turn-{seq}")),
                 discovery: None,
+                reply_to_message_id: None,
             };
             mutations.push(Mutation {
                 key: message_key(session, seq),
@@ -5039,6 +5127,7 @@ mod prompt_tests {
                 at: 20_000 + seq as i64,
                 turn_id: Some(format!("st-{seq}")),
                 discovery: None,
+                reply_to_message_id: None,
             };
             sparse_mutations.push(Mutation {
                 key: message_key(sparse, seq),
@@ -5074,6 +5163,111 @@ mod prompt_tests {
         let (_, sp2, sp_nb2) = bot.page_before(sparse, sp_nb1, 2).await.unwrap();
         assert_eq!(sp2.iter().map(|m| m.sequence).collect::<Vec<_>>(), vec![1]);
         assert_eq!(sp_nb2, None);
+    }
+
+    #[tokio::test]
+    async fn append_persists_reply_to_message_id_and_rejects_blank_targets() {
+        let (_dir, root, bot) = temp_bot_store("s_reply_target_").await;
+        let writer = root.data_writer().expect("data writer");
+        let artifacts = maka_agent_state::artifacts::ArtifactStore::new(writer.clone());
+        let session = "s_bot_reply_target";
+        let turn_id = "turn-reply-target";
+
+        bot.append(
+            writer.clone(),
+            artifacts.clone(),
+            Vec::new(),
+            session,
+            turn_id,
+            true,
+            "m-reply-1",
+            "fp-reply-1",
+            vec![
+                RecordedBotMessage {
+                    text: "Answering your earlier question.".into(),
+                    attachments: Vec::new(),
+                    choices: None,
+                    reply_to_message_id: Some("user-msg-1".into()),
+                },
+                RecordedBotMessage {
+                    text: "Ordinary adjacent follow-up.".into(),
+                    attachments: Vec::new(),
+                    choices: None,
+                    reply_to_message_id: None,
+                },
+            ],
+            10_000,
+            None,
+        )
+        .await
+        .expect("append reply messages");
+
+        let (_, forward, more) = bot.page(session, 0, 20).await.unwrap();
+        assert!(!more);
+        assert_eq!(forward.len(), 2);
+        assert_eq!(
+            forward[0].reply_to_message_id.as_deref(),
+            Some("user-msg-1")
+        );
+        assert_eq!(forward[1].reply_to_message_id, None);
+
+        let (_, tail, next_before) = bot.page_before(session, None, 20).await.unwrap();
+        assert_eq!(next_before, None);
+        assert_eq!(tail, forward);
+
+        // Legacy persisted JSON without `replyToMessageId` deserializes cleanly as `None`.
+        let legacy_json = serde_json::json!({
+            "sequence": 9,
+            "messageId": "m-legacy",
+            "index": 0,
+            "text": "Legacy Bot reply",
+            "at": 11_000,
+            "turnId": "turn-legacy"
+        });
+        let legacy: BotMessage = serde_json::from_value(legacy_json).expect("legacy BotMessage");
+        assert_eq!(legacy.reply_to_message_id, None);
+
+        // prepare_bot_reply rejects blank replyToMessageId and distinguishes fingerprints.
+        let blank_reply_err = prepare_bot_reply(
+            "m-blank-reply".into(),
+            vec![SendUserMessage {
+                text: "Hello".into(),
+                attachments: Vec::new(),
+                choices: None,
+                reply_to_message_id: Some("   ".into()),
+            }],
+            None,
+            false,
+        );
+        assert!(blank_reply_err.is_err());
+
+        let fp_plain = prepare_bot_reply(
+            "m-fp".into(),
+            vec![SendUserMessage {
+                text: "Done".into(),
+                attachments: Vec::new(),
+                choices: None,
+                reply_to_message_id: None,
+            }],
+            None,
+            false,
+        )
+        .expect("fp_plain")
+        .fingerprint;
+        let fp_reply = prepare_bot_reply(
+            "m-fp".into(),
+            vec![SendUserMessage {
+                text: "Done".into(),
+                attachments: Vec::new(),
+                choices: None,
+                reply_to_message_id: Some(" msg-1 ".into()),
+            }],
+            None,
+            false,
+        )
+        .expect("fp_reply")
+        .fingerprint;
+        assert_ne!(fp_plain, fp_reply);
     }
 
     #[tokio::test]
@@ -5131,6 +5325,7 @@ mod prompt_tests {
                         choices: Some(prompt),
                         at,
                         turn_id: Some(format!("turn-{seq}")),
+                        reply_to_message_id: None,
                     })
                     .unwrap(),
                 ),
@@ -5362,6 +5557,7 @@ mod prompt_tests {
                         choices: Some(prompt),
                         at,
                         turn_id: Some(format!("turn-{seq}")),
+                        reply_to_message_id: None,
                     })
                     .unwrap(),
                 ),

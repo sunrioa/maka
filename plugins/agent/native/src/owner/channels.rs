@@ -8332,6 +8332,7 @@ mod tests {
                             choices: None,
                             at: 1_000,
                             turn_id: Some("other-turn".into()),
+                            reply_to_message_id: None,
                         })
                         .expect("bot message 1"),
                     ),
@@ -8350,6 +8351,7 @@ mod tests {
                             choices: None,
                             at: 1_001,
                             turn_id: Some(later_turn_id),
+                            reply_to_message_id: None,
                         })
                         .expect("bot message 2"),
                     ),
@@ -9018,6 +9020,7 @@ mod tests {
                         choices: Some(mk_prompt(id)),
                         at,
                         turn_id: Some(format!("turn-{seq}")),
+                        reply_to_message_id: None,
                     })
                     .unwrap(),
                 ),
@@ -9203,6 +9206,7 @@ mod tests {
                         choices: Some(prompt),
                         at: old_at,
                         turn_id: Some("turn-1".into()),
+                        reply_to_message_id: None,
                     })
                     .unwrap(),
                 ),

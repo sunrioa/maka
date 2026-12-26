@@ -27,7 +27,11 @@ export {
   resolveBotHiddenTailAnchorKey,
   botTurnActivity,
   botTurnEnding,
+  parseBotMessageSequence,
+  replyToBotMessage,
   reportedWorker,
+  summarizeBotReplyExcerpt,
+  summarizeTextExcerpt,
 } from './botTranscriptCore';
 export type { ActiveWorker } from './botTranscriptCore';
 

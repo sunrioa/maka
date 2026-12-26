@@ -41,7 +41,11 @@ import {
   senderSession,
   type Row,
 } from './history';
-import type { MessageOrigin, QuoteRef } from '../../../../packages/plugin-sdk/src/index.js';
+import type {
+  HistoryQuote,
+  MessageOrigin,
+  QuoteRef,
+} from '../../../../packages/plugin-sdk/src/index.js';
 import type { InlineCitation } from './answerCitations';
 import { MarkdownBody } from './MarkdownBody';
 import type { SpecRetryControl } from './spec/session';
@@ -247,6 +251,7 @@ export function MessageRow({
   openSide,
   quoteMessage,
   commentMessage,
+  onJumpToQuote,
   askSelection,
   canAskSelection,
   scrollTick,
@@ -308,6 +313,8 @@ export function MessageRow({
   quoteMessage?(quote: QuoteRef): boolean;
   /** Quotes a selected passage and focuses its inline comment editor. */
   commentMessage?(quote: QuoteRef): boolean;
+  /** Jumps the transcript to the target message referenced by a reply quote. */
+  onJumpToQuote?(quote: QuoteRef | HistoryQuote): void;
   /** Starts a side question from a selected passage of an assistant reply. */
   askSelection?(row: Row, passage: string, anchorTop?: number): boolean | void;
   /** Whether a side question can currently be started from this assistant reply. */
@@ -1266,6 +1273,7 @@ export function MessageRow({
                         >
                           <MessageQuotes
                             quotes={() => row().quotes ?? []}
+                            onJumpToQuote={onJumpToQuote}
                             history={() => {
                               const { position, metadataThrough } = row();
                               return position
