@@ -10075,6 +10075,11 @@ export interface AgentBotOutboxOutput_AgentBotMessage {
    * Turn's reply.
    */
   turnId?: string | null;
+  /**
+   * Worker Session whose completion or result this message reports, when known
+   * from structured attribution (never guessed from text, title, or ordering).
+   */
+  workerSessionId?: string | null;
 }
 /**
  * One attachment delivered by the Bot inside a `SendUser` message.
@@ -11305,6 +11310,11 @@ export interface AgentMarkBotReadOutput_AgentBotMessage {
    * Turn's reply.
    */
   turnId?: string | null;
+  /**
+   * Worker Session whose completion or result this message reports, when known
+   * from structured attribution (never guessed from text, title, or ordering).
+   */
+  workerSessionId?: string | null;
 }
 /**
  * One attachment delivered by the Bot inside a `SendUser` message.
@@ -12744,6 +12754,11 @@ export interface AgentWatchBotOutboxOutput_AgentBotMessage {
    * Turn's reply.
    */
   turnId?: string | null;
+  /**
+   * Worker Session whose completion or result this message reports, when known
+   * from structured attribution (never guessed from text, title, or ordering).
+   */
+  workerSessionId?: string | null;
 }
 /**
  * One attachment delivered by the Bot inside a `SendUser` message.

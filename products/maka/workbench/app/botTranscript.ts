@@ -28,6 +28,7 @@ export {
   botTurnActivity,
   botTurnEnding,
   reportedWorker,
+  reportedWorkers,
 } from './botTranscriptCore';
 export type { ActiveWorker } from './botTranscriptCore';
 
